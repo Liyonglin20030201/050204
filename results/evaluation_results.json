@@ -1,0 +1,28 @@
+{
+  "train_metrics": {
+    "RMSE": 0.7114220426717348,
+    "R2": 0.9907999668626889,
+    "MAE": 0.5679874535201583,
+    "MAPE": 2.8028879015760175
+  },
+  "test_metrics": {
+    "RMSE": 1.4554108741901437,
+    "R2": 0.9574230475779796,
+    "MAE": 1.2166136808105814,
+    "MAPE": 5.858183227850362
+  },
+  "config": {
+    "model_type": "cnn",
+    "target_column": "total_sugar",
+    "preprocessing": {
+      "savgol": {
+        "window_length": 11,
+        "polyorder": 2,
+        "derivative": 0
+      },
+      "snv": false,
+      "msc": false,
+      "standardize": true
+    }
+  }
+}

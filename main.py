@@ -64,31 +64,38 @@ def setup_config():
         },
         
         # ==================== 预处理配置 ====================
+        # 注意：标准化（standardize）已从流水线中分离，将在划分数据集后单独执行
+        # 这样可以避免数据泄露：仅用训练集的统计量来标准化测试集
         'preprocessing': {
-            # 可以选择多种预处理方法的组合
-            # 可选方法：'savgol_smooth', 'savgol_deriv1', 'savgol_deriv2', 'snv', 'msc', 'standardize'
+            # 可以选择多种预处理方法的组合（不包括标准化，标准化在划分后执行）
+            # 可选方法：'savgol_smooth', 'savgol_deriv1', 'savgol_deriv2', 'snv', 'msc'
             
             # 方法1：仅平滑（推荐用于原始光谱去噪）
             'pipeline': {
                 'savgol': {'window_length': 11, 'polyorder': 2, 'derivative': 0},  # Savitzky-Golay平滑
                 'snv': False,        # 标准正态变量变换
-                'msc': False,        # 多元散射校正
-                'standardize': True  # 标准化（均值为0，方差为1）
-            }
+                'msc': False         # 多元散射校正
+                # 注意：'standardize' 已移除，改为在划分数据集后单独执行
+            },
+            
+            # 是否执行标准化（在划分数据集后，仅用训练集拟合）
+            'do_standardize': True,
             
             # 方法2：一阶导数（增强光谱特征，消除基线偏移）
             # 'pipeline': {
             #     'savgol': {'window_length': 11, 'polyorder': 2, 'derivative': 1},  # 一阶导数
             #     'snv': True,
-            #     'standardize': True
-            # }
+            #     'msc': False
+            # },
+            # 'do_standardize': True,
             
             # 方法3：二阶导数（进一步增强特征，消除线性趋势）
             # 'pipeline': {
             #     'savgol': {'window_length': 15, 'polyorder': 3, 'derivative': 2},  # 二阶导数
             #     'snv': True,
-            #     'standardize': True
-            # }
+            #     'msc': False
+            # },
+            # 'do_standardize': True,
         },
         
         # ==================== 模型配置 ====================
@@ -161,7 +168,7 @@ def create_directories(config):
 
 def generate_or_load_data(config):
     """
-    生成或加载数据
+    生成或加载数据，并绘制原始光谱曲线（无论数据是生成还是加载的）
     
     参数:
         config: 配置字典
@@ -170,7 +177,10 @@ def generate_or_load_data(config):
         X: 特征矩阵
         y: 目标值
         wavelengths: 波长数组
+        df: 原始DataFrame（用于绘图）
     """
+    import pandas as pd
+    
     data_config = config['data']
     data_path = os.path.join(config['paths']['data_dir'], 'tobacco_nir_data.csv')
     
@@ -191,22 +201,31 @@ def generate_or_load_data(config):
         # 保存数据
         df.to_csv(data_path, index=False)
         print(f"数据已保存到: {data_path}")
-        
-        # 绘制样本光谱
-        sample_plot_path = os.path.join(config['paths']['results_dir'], '01_sample_spectra.png')
-        plot_sample_spectra(df, wavelengths, n_samples=5, save_path=sample_plot_path)
     else:
         print(f"\n{'='*60}")
         print(f"加载已存在的数据文件: {data_path}")
         print(f"{'='*60}")
+        
+        # 从CSV加载DataFrame
+        df = pd.read_csv(data_path)
+        
+        # 提取波长数组
+        wavelength_columns = [col for col in df.columns if col.startswith('wavelength_')]
+        wavelengths = np.array([int(col.split('_')[1]) for col in wavelength_columns])
     
-    # 加载数据
+    # 加载数据（返回X, y, wavelengths）
     X, y, wavelengths = load_nir_data(
         file_path=data_path,
         target_column=data_config['target_column']
     )
     
-    return X, y, wavelengths
+    # ==================== 关键修改：无论数据是生成还是加载的，都要画原始光谱曲线 ====================
+    sample_plot_path = os.path.join(config['paths']['results_dir'], '01_sample_spectra.png')
+    print(f"\n绘制原始光谱曲线...")
+    plot_sample_spectra(df, wavelengths, n_samples=5, save_path=sample_plot_path)
+    # ==================================================================================================
+    
+    return X, y, wavelengths, df
 
 
 def apply_preprocessing(X, config, wavelengths=None, plot_comparison=True):
@@ -503,14 +522,30 @@ def main():
     # 2. 创建目录
     create_directories(config)
     
-    # 3. 生成/加载数据
-    X, y, wavelengths = generate_or_load_data(config)
+    # 3. 生成/加载数据（同时绘制原始光谱曲线）
+    X, y, wavelengths, df = generate_or_load_data(config)
     
-    # 4. 应用预处理
+    # 4. 应用预处理（不含标准化，标准化在划分后执行以避免数据泄露）
     X_processed = apply_preprocessing(X, config, wavelengths, plot_comparison=True)
     
     # 5. 划分数据集
     X_train, X_test, y_train, y_test = prepare_datasets(X_processed, y, config)
+    
+    # ==================== 关键修改：标准化必须在划分之后做，仅用训练集拟合 ====================
+    # 这样可以避免数据泄露：测试集的标准化不应该使用测试集自己的统计信息
+    # 正确做法：用训练集的均值和标准差来标准化训练集和测试集
+    if config['preprocessing']['do_standardize']:
+        print(f"\n{'='*60}")
+        print("执行标准化（仅用训练集拟合，避免数据泄露）...")
+        print(f"{'='*60}")
+        X_train, X_test, scaler = standardize_data(X_train, X_test)
+        # 保存scaler以便后续使用（可选，用于新数据的预测）
+        import pickle
+        scaler_path = os.path.join(config['paths']['checkpoints_dir'], 'standard_scaler.pkl')
+        with open(scaler_path, 'wb') as f:
+            pickle.dump(scaler, f)
+        print(f"标准化器已保存到: {scaler_path}")
+    # ==================================================================================================
     
     # 6. 构建模型
     input_size = X_train.shape[1]
