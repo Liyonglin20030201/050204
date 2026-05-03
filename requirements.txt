@@ -1,0 +1,17 @@
+# 数据处理库
+numpy>=1.21.0
+pandas>=1.3.0
+scipy>=1.7.0
+
+# 深度学习库
+torch>=1.9.0
+
+# 机器学习库
+scikit-learn>=0.24.0
+
+# 可视化库
+matplotlib>=3.3.0
+seaborn>=0.11.0
+
+# 其他
+tqdm>=4.62.0
