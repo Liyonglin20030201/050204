@@ -134,8 +134,9 @@ def plot_sample_spectra(df, wavelengths, n_samples=5, save_path=None):
     
     if save_path:
         plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        plt.close()
         print(f"光谱图已保存到: {save_path}")
+        # 保存后同时显示图片
+        plt.show()
     else:
         plt.show()
 

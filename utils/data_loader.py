@@ -45,33 +45,50 @@ def load_nir_data(file_path, target_column='total_sugar'):
     
     return X, y, wavelengths
 
-def split_dataset(X, y, test_size=0.2, random_state=42, stratify=None):
+def split_dataset(X, y, test_size=0.2, val_size=0.2, random_state=42, stratify=None):
     """
-    划分训练集和测试集
+    划分数据集为训练集、验证集和测试集（三层划分）
+    
+    划分策略：
+    1. 先划分出测试集
+    2. 再从剩余数据中划分出验证集
+    3. 这样可以确保测试集在整个过程中不被用于任何训练或验证决策
     
     参数:
         X: 特征矩阵
         y: 目标值
-        test_size: 测试集比例
+        test_size: 测试集比例（相对于全部数据）
+        val_size: 验证集比例（相对于训练+验证的数据）
         random_state: 随机种子
         stratify: 是否分层抽样（可选）
     
     返回:
-        X_train, X_test, y_train, y_test: 划分后的数据集
+        X_train, X_val, X_test, y_train, y_val, y_test: 划分后的数据集
     """
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, 
-        test_size=test_size, 
+    # 第一步：划分测试集（测试集完全独立，不参与任何训练或验证决策）
+    X_train_val, X_test, y_train_val, y_test = train_test_split(
+        X, y,
+        test_size=test_size,
         random_state=random_state,
         stratify=stratify
     )
     
-    print(f"\n数据集划分完成！")
-    print(f"训练集样本数: {X_train.shape[0]}")
-    print(f"测试集样本数: {X_test.shape[0]}")
-    print(f"特征维度: {X_train.shape[1]}")
+    # 第二步：从训练+验证数据中划分出验证集
+    X_train, X_val, y_train, y_val = train_test_split(
+        X_train_val, y_train_val,
+        test_size=val_size,
+        random_state=random_state,
+        stratify=stratify
+    )
     
-    return X_train, X_test, y_train, y_test
+    print(f"\n数据集三层划分完成！（训练集/验证集/测试集）")
+    print(f"  训练集样本数: {X_train.shape[0]}")
+    print(f"  验证集样本数: {X_val.shape[0]}")
+    print(f"  测试集样本数: {X_test.shape[0]}")
+    print(f"  特征维度: {X_train.shape[1]}")
+    print(f"\n  注意：验证集用于早停和学习率调度，测试集仅用于最终评估！")
+    
+    return X_train, X_val, X_test, y_train, y_val, y_test
 
 def standardize_data(X_train, X_test):
     """
@@ -135,8 +152,9 @@ def plot_data_distribution(y_train, y_test, target_name, save_path=None):
     
     if save_path:
         plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        plt.close()
         print(f"数据分布图已保存到: {save_path}")
+        # 保存后同时显示图片
+        plt.show()
     else:
         plt.show()
 

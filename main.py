@@ -59,7 +59,8 @@ def setup_config():
             'wavelength_start': 400,    # 起始波长 (nm)
             'wavelength_end': 2500,     # 结束波长 (nm)
             'target_column': 'total_sugar',  # 预测目标：'total_sugar' 或 'nicotine'
-            'test_size': 0.2,            # 测试集比例
+            'test_size': 0.2,            # 测试集比例（相对于全部数据）
+            'val_size': 0.2,             # 验证集比例（相对于训练+验证的数据）
             'random_seed': 42            # 随机种子（保证结果可复现）
         },
         
@@ -292,7 +293,10 @@ def apply_preprocessing(X, config, wavelengths=None, plot_comparison=True):
 
 def prepare_datasets(X, y, config):
     """
-    划分数据集并标准化
+    划分数据集为训练集、验证集和测试集（三层划分）
+    
+    注意：验证集用于早停和学习率调度，测试集仅用于最终评估
+    这样可以避免测试集信息泄露到训练过程中
     
     参数:
         X: 特征矩阵
@@ -300,18 +304,19 @@ def prepare_datasets(X, y, config):
         config: 配置字典
     
     返回:
-        X_train, X_test, y_train, y_test: 划分后的数据集
+        X_train, X_val, X_test, y_train, y_val, y_test: 划分后的数据集
     """
     print(f"\n{'='*60}")
-    print("划分训练集和测试集...")
+    print("划分数据集：训练集/验证集/测试集（三层划分）")
     print(f"{'='*60}")
     
     data_config = config['data']
     
-    # 划分数据集
-    X_train, X_test, y_train, y_test = split_dataset(
+    # 三层划分数据集
+    X_train, X_val, X_test, y_train, y_val, y_test = split_dataset(
         X, y,
         test_size=data_config['test_size'],
+        val_size=data_config['val_size'],
         random_state=data_config['random_seed']
     )
     
@@ -320,7 +325,7 @@ def prepare_datasets(X, y, config):
     target_name = '总糖' if data_config['target_column'] == 'total_sugar' else '尼古丁'
     plot_data_distribution(y_train, y_test, target_name, save_path=dist_plot_path)
     
-    return X_train, X_test, y_train, y_test
+    return X_train, X_val, X_test, y_train, y_val, y_test
 
 
 def build_model(input_size, config):
@@ -373,14 +378,17 @@ def build_model(input_size, config):
     return model
 
 
-def train_model(model, X_train, y_train, X_test, y_test, config):
+def train_model(model, X_train, y_train, X_val, y_val, config):
     """
-    训练模型
+    训练模型（使用验证集进行早停和学习率调度）
+    
+    注意：这里使用的是验证集，而不是测试集！
+    测试集仅用于最终评估，不参与任何训练决策
     
     参数:
         model: 神经网络模型
         X_train, y_train: 训练集
-        X_test, y_test: 测试集
+        X_val, y_val: 验证集（用于早停和学习率调度）
         config: 配置字典
     
     返回:
@@ -390,6 +398,8 @@ def train_model(model, X_train, y_train, X_test, y_test, config):
     print(f"\n{'='*60}")
     print("开始模型训练...")
     print(f"{'='*60}")
+    print(f"\n  重要说明：使用验证集进行早停和学习率调度")
+    print(f"  测试集仅用于最终评估，不参与训练过程！")
     
     training_config = config['training']
     
@@ -404,10 +414,10 @@ def train_model(model, X_train, y_train, X_test, y_test, config):
         early_stopping_patience=training_config['early_stopping_patience']
     )
     
-    # 准备数据加载器
+    # 准备数据加载器（使用验证集而非测试集）
     trainer.prepare_data(
         X_train, y_train,
-        X_test, y_test,  # 使用测试集作为验证集（实际项目中建议单独划分验证集）
+        X_val, y_val,  # 使用验证集进行早停和学习率调度
         batch_size=training_config['batch_size']
     )
     
@@ -528,33 +538,52 @@ def main():
     # 4. 应用预处理（不含标准化，标准化在划分后执行以避免数据泄露）
     X_processed = apply_preprocessing(X, config, wavelengths, plot_comparison=True)
     
-    # 5. 划分数据集
-    X_train, X_test, y_train, y_test = prepare_datasets(X_processed, y, config)
+    # 5. 划分数据集（三层划分：训练集/验证集/测试集）
+    X_train, X_val, X_test, y_train, y_val, y_test = prepare_datasets(X_processed, y, config)
     
     # ==================== 关键修改：标准化必须在划分之后做，仅用训练集拟合 ====================
-    # 这样可以避免数据泄露：测试集的标准化不应该使用测试集自己的统计信息
-    # 正确做法：用训练集的均值和标准差来标准化训练集和测试集
+    # 这样可以避免数据泄露：验证集和测试集的标准化不应该使用它们自己的统计信息
+    # 正确做法：用训练集的均值和标准差来标准化训练集、验证集和测试集
     if config['preprocessing']['do_standardize']:
         print(f"\n{'='*60}")
         print("执行标准化（仅用训练集拟合，避免数据泄露）...")
         print(f"{'='*60}")
-        X_train, X_test, scaler = standardize_data(X_train, X_test)
+        
+        # 注意：standardize_data函数目前只处理训练集和测试集
+        # 我们需要扩展它来同时处理验证集，或者手动处理
+        from sklearn.preprocessing import StandardScaler
+        
+        scaler = StandardScaler()
+        
+        # 仅用训练集拟合
+        X_train = scaler.fit_transform(X_train)
+        
+        # 用训练集的scaler变换验证集和测试集
+        X_val = scaler.transform(X_val)
+        X_test = scaler.transform(X_test)
+        
+        print(f"\n数据标准化完成！")
+        print(f"  训练集均值: {X_train.mean():.6f} (应为~0)")
+        print(f"  训练集标准差: {X_train.std():.6f} (应为~1)")
+        print(f"  验证集均值: {X_val.mean():.6f}")
+        print(f"  测试集均值: {X_test.mean():.6f}")
+        
         # 保存scaler以便后续使用（可选，用于新数据的预测）
         import pickle
         scaler_path = os.path.join(config['paths']['checkpoints_dir'], 'standard_scaler.pkl')
         with open(scaler_path, 'wb') as f:
             pickle.dump(scaler, f)
-        print(f"标准化器已保存到: {scaler_path}")
+        print(f"\n标准化器已保存到: {scaler_path}")
     # ==================================================================================================
     
     # 6. 构建模型
     input_size = X_train.shape[1]
     model = build_model(input_size, config)
     
-    # 7. 训练模型
-    trainer, history = train_model(model, X_train, y_train, X_test, y_test, config)
+    # 7. 训练模型（使用验证集进行早停和学习率调度）
+    trainer, history = train_model(model, X_train, y_train, X_val, y_val, config)
     
-    # 8. 评估模型
+    # 8. 评估模型（测试集仅用于最终评估）
     test_metrics = evaluate_model(trainer, X_train, y_train, X_test, y_test, config)
     
     # 9. 总结

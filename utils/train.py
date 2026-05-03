@@ -454,8 +454,9 @@ def plot_training_history(history, save_path=None):
     
     if save_path:
         plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        plt.close()
         print(f"训练历史曲线已保存到: {save_path}")
+        # 保存后同时显示图片
+        plt.show()
     else:
         plt.show()
 
@@ -500,8 +501,9 @@ def plot_predictions_vs_actual(y_true, y_pred, title='真实值 vs 预测值', s
     
     if save_path:
         plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        plt.close()
         print(f"预测对比图已保存到: {save_path}")
+        # 保存后同时显示图片
+        plt.show()
     else:
         plt.show()
 
@@ -542,8 +544,9 @@ def plot_residuals(y_true, y_pred, title='残差分析', save_path=None):
     
     if save_path:
         plt.savefig(save_path, dpi=150, bbox_inches='tight')
-        plt.close()
         print(f"残差分析图已保存到: {save_path}")
+        # 保存后同时显示图片
+        plt.show()
     else:
         plt.show()
 
